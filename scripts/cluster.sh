@@ -4,6 +4,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 BASE_PORT=${BASE_PORT:-8001}
+BATCH=${BATCH:-64}
 DATA_DIR=".cluster"
 BIN="bin/node"
 
@@ -19,8 +20,10 @@ peers() {
 
 launch() {
   local id=$1 n=$2 inner cmd
-  inner=$(printf 'echo $$ > %q; exec %q -id %d -http 127.0.0.1:%d -peers %q' \
-    "$DATA_DIR/node$id.pid" "$BIN" "$id" "$((BASE_PORT + id))" "$(peers "$n")")
+  [[ "$BATCH" =~ ^[1-9][0-9]*$ ]] || { echo "BATCH должен быть целым числом от 1, получено '$BATCH'"; exit 1; }
+
+  inner=$(printf 'echo $$ > %q; exec %q -id %d -batch %d -http 127.0.0.1:%d -peers %q' \
+    "$DATA_DIR/node$id.pid" "$BIN" "$id" "$BATCH" "$((BASE_PORT + id))" "$(peers "$n")")
   cmd=$(printf 'cd %q && sh -c %q' "$PWD" "$inner")
   cmd=${cmd//\\/\\\\}
   cmd=${cmd//\"/\\\"}
@@ -41,7 +44,8 @@ stop_node() {
 }
 
 cmd_start() {
-  local n=${1:-3} cluster=${2:-$n}
+  local n=${1:-3}
+  local cluster=${2:-$n}
   command -v go >/dev/null || { echo "нужен Go в PATH"; exit 1; }
   go build -o "$BIN" ./cmd/node
 
@@ -76,6 +80,38 @@ cmd_status() {
 
 cmd_rm() { cmd_stop; rm -rf "$DATA_DIR"; echo "Каталог $DATA_DIR очищен"; }
 
+leader_port() {
+  local i t out
+  for ((t = 0; t < 15; t++)); do
+    for ((i = 0; i < 64; i++)); do
+      out=$(curl -s --max-time 0.5 "http://127.0.0.1:$((BASE_PORT + i))/status") || continue
+      [[ $(jq -r .state <<<"$out") == Leader ]] && { echo $((BASE_PORT + i)); return 0; }
+    done
+    sleep 0.2
+  done
+  return 1
+}
+
+cmd_put() {
+  local port i
+  port=$(leader_port) || { echo "лидер не выбран (нет кворума?)"; exit 1; }
+  for ((i = 1; i <= ${1:-1}; i++)); do
+    curl -s --max-time 5 -w ' [%{http_code}]' -X POST "http://127.0.0.1:$port/commands" \
+      -d "{\"command\": \"команда-$i\"}" | tr -d '\n'
+    echo
+  done
+}
+
+cmd_log() {
+  local i port out
+  for ((i = 0; i < 64; i++)); do
+    port=$((BASE_PORT + i))
+    out=$(curl -s --max-time 0.5 "http://127.0.0.1:$port/status") || continue
+    curl -s --max-time 0.5 "http://127.0.0.1:$port/log" | jq -r --argjson i "$i" --arg state "$(jq -r .state <<<"$out")" \
+      '"узел \($i): \($state), записей=\(.entries|length), commitIndex=\(.commitIndex), lastApplied=\(.lastApplied)\(if .nextIndex then ", nextIndex=\(.nextIndex), matchIndex=\(.matchIndex)" else "" end)"'
+  done
+}
+
 check_node() {
   [[ -f "$DATA_DIR/size" ]] || { echo "нет запущенного кластера"; exit 1; }
   local cluster
@@ -109,6 +145,8 @@ case "${1:-}" in
   stop-node) cmd_stop_node "${2:-}" ;;
   stop) cmd_stop ;;
   status) cmd_status ;;
+  put) shift; cmd_put "${1:-1}" ;;
+  log) cmd_log ;;
   rm) cmd_rm ;;
-  *) echo "Использование: $0 {start [N] [CLUSTER]|start-node ID|stop-node ID|status|stop|rm}"; exit 1 ;;
+  *) echo "Использование: $0 {start [N] [CLUSTER]|start-node ID|stop-node ID|status|put [N]|log|stop|rm}"; exit 1 ;;
 esac

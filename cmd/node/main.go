@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -22,6 +23,7 @@ func main() {
 	id := flag.Int("id", 1, "ID этого узла")
 	httpAddr := flag.String("http", "127.0.0.1:8001", "адрес HTTP-сервера узла")
 	peersFlag := flag.String("peers", "", "все узлы кластера в формате id=host:port через запятую")
+	batch := flag.Int("batch", raft.MaxBatch, "максимум записей журнала в одном AppendEntries")
 
 	flag.Parse()
 
@@ -34,6 +36,10 @@ func main() {
 		log.Fatalf("узел %d отсутствует в -peers", *id)
 	}
 
+	if *batch < 1 {
+		log.Fatalf("значение -batch должно быть не меньше 1, получено %d", *batch)
+	}
+
 	peers := make([]int, 0, len(addrs)-1)
 
 	for pid := range addrs {
@@ -42,7 +48,9 @@ func main() {
 		}
 	}
 
-	node := raft.NewNode(*id, peers, raft.NewHTTPTransport(addrs))
+	var sm commands
+
+	node := raft.NewNode(*id, peers, raft.NewHTTPTransport(addrs), &sm, *batch)
 
 	mux := http.NewServeMux()
 	node.Handler(mux)
@@ -58,6 +66,15 @@ func main() {
 		ReadHeaderTimeout: readHeaderTimeout,
 	}
 	log.Fatal(srv.ListenAndServe())
+}
+
+// commands — хранит примененные команды, результат применения — сколько команд уже накоплено.
+type commands []json.RawMessage
+
+func (c *commands) Apply(e raft.Entry) any {
+	*c = append(*c, e.Command)
+
+	return len(*c)
 }
 
 // parsePeers разбирает строку вида "0=host:port,1=host:port".
