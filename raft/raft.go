@@ -112,6 +112,7 @@ type Node struct {
 	commitIndex      int
 	lastApplied      int
 	pending          map[int]chan any
+	applyCh          chan struct{}
 
 	// Volatile state лидера.
 	nextIndex  map[int]int
@@ -131,6 +132,7 @@ func NewNode(id int, peers []int, tr Transport, sm StateMachine, batch int) *Nod
 		leaderID:   -1,
 		peerSeen:   map[int]time.Time{},
 		pending:    map[int]chan any{},
+		applyCh:    make(chan struct{}, 1),
 		nextIndex:  map[int]int{},
 		matchIndex: map[int]int{},
 		inflight:   map[int]chan struct{}{},
@@ -144,8 +146,11 @@ func NewNode(id int, peers []int, tr Transport, sm StateMachine, batch int) *Nod
 	return n
 }
 
-// Run запускает цикл таймеров: выборы для follower/candidate, heartbeat для лидера.
+// Run запускает фоновые циклы узла: применение закоммиченных записей и таймеры —
+// выборы для follower/candidate, heartbeat для лидера.
 func (n *Node) Run() {
+	go n.applyLoop()
+
 	for range time.Tick(tickInterval) {
 		n.mu.Lock()
 
@@ -379,6 +384,10 @@ func (n *Node) becomeFollower(term, leader int) {
 		n.resetElectionTimer()
 
 		for index, ch := range n.pending {
+			if index <= n.commitIndex {
+				continue
+			}
+
 			delete(n.pending, index)
 			close(ch)
 		}
@@ -521,18 +530,44 @@ func (n *Node) advanceCommitIndex() {
 	}
 }
 
-// commit устанавливает commitIndex и применяет к машине состояний все записи до него.
+// commit устанавливает commitIndex и будит цикл применения.
 func (n *Node) commit(index int) {
 	n.logf("commitIndex %d → %d", n.commitIndex, index)
 	n.commitIndex = index
 
-	for n.lastApplied < index {
+	select {
+	case n.applyCh <- struct{}{}:
+	default:
+	}
+}
+
+func (n *Node) applyLoop() {
+	for range n.applyCh {
+		n.applyCommitted()
+	}
+}
+
+func (n *Node) applyCommitted() {
+	for {
+		n.mu.Lock()
+
+		if n.lastApplied >= n.commitIndex {
+			n.mu.Unlock()
+
+			return
+		}
+
 		n.lastApplied++
-		result := n.sm.Apply(n.log[n.lastApplied-1])
+		index := n.lastApplied
+		entry := n.log[index-1]
+		ch := n.pending[index]
+		delete(n.pending, index)
 
-		if ch, ok := n.pending[n.lastApplied]; ok {
-			delete(n.pending, n.lastApplied)
+		n.mu.Unlock()
 
+		result := n.sm.Apply(entry)
+
+		if ch != nil {
 			ch <- result
 		}
 	}
