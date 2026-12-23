@@ -19,6 +19,7 @@ const (
 	maxElectionTimeout = 1 * time.Second
 	tickInterval       = 10 * time.Millisecond
 	MaxBatch           = 64
+	maxBatchBytes      = 4 << 20
 )
 
 // Ошибки Propose.
@@ -146,8 +147,7 @@ func NewNode(id int, peers []int, tr Transport, sm StateMachine, batch int) *Nod
 	return n
 }
 
-// Run запускает фоновые циклы узла: применение закоммиченных записей и таймеры —
-// выборы для follower/candidate, heartbeat для лидера.
+// Run запускает цикл таймеров: выборы для follower/candidate, heartbeat для лидера.
 func (n *Node) Run() {
 	go n.applyLoop()
 
@@ -270,7 +270,7 @@ func (n *Node) Report() Report {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	alive := []int{}
+	var alive []int
 
 	for _, p := range n.peers {
 		if n.alive(p) {
@@ -459,10 +459,18 @@ func (n *Node) replicate(peer int, args AppendEntriesArgs) {
 		reply.ConflictIndex, reply.ConflictTerm, n.nextIndex[peer])
 }
 
-// appendEntriesArgs готовит для узла peer пачку записей начиная с nextIndex, не длиннее maxBatch.
+// appendEntriesArgs готовит пачку записей начиная с nextIndex: не длиннее maxBatch и не больше maxBatchBytes суммарно.
 func (n *Node) appendEntriesArgs(peer int) AppendEntriesArgs {
 	next := n.nextIndex[peer]
-	end := min(next-1+n.maxBatch, len(n.log))
+	end := next - 1
+
+	for size := 0; end < len(n.log) && end < next-1+n.maxBatch; end++ {
+		if end > next-1 && size+len(n.log[end].Command) > maxBatchBytes {
+			break
+		}
+
+		size += len(n.log[end].Command)
+	}
 
 	args := AppendEntriesArgs{
 		Term:         n.currentTerm,
@@ -605,9 +613,7 @@ func (n *Node) alive(peer int) bool {
 // markPeer запоминает время контакта с пиром, логирует подключение/отключение, возвращает true при успехе RPC.
 func (n *Node) markPeer(peer int, err error) bool {
 	if err != nil {
-		if _, ok := n.peerSeen[peer]; ok {
-			delete(n.peerSeen, peer)
-		}
+		delete(n.peerSeen, peer)
 
 		return false
 	}

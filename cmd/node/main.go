@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"raft/api"
+	"raft/kv"
 	"raft/raft"
 )
 
@@ -48,13 +48,11 @@ func main() {
 		}
 	}
 
-	var sm commands
-
-	node := raft.NewNode(*id, peers, raft.NewHTTPTransport(addrs), &sm, *batch)
+	node := raft.NewNode(*id, peers, raft.NewHTTPTransport(addrs), kv.NewStore(), *batch)
 
 	mux := http.NewServeMux()
 	node.Handler(mux)
-	api.Mount(mux, node)
+	api.Mount(mux, node, addrs)
 
 	go node.Run()
 
@@ -66,15 +64,6 @@ func main() {
 		ReadHeaderTimeout: readHeaderTimeout,
 	}
 	log.Fatal(srv.ListenAndServe())
-}
-
-// commands — хранит примененные команды, результат применения — сколько команд уже накоплено.
-type commands []json.RawMessage
-
-func (c *commands) Apply(e raft.Entry) any {
-	*c = append(*c, e.Command)
-
-	return len(*c)
 }
 
 // parsePeers разбирает строку вида "0=host:port,1=host:port".

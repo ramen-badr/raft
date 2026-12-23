@@ -4,6 +4,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 BASE_PORT=${BASE_PORT:-8001}
+ADDR=${ADDR:-127.0.0.1}
 BATCH=${BATCH:-64}
 DATA_DIR=".cluster"
 BIN="bin/node"
@@ -13,7 +14,7 @@ mkdir -p "$DATA_DIR"
 peers() {
   local n=$1 out=""
   for ((i = 0; i < n; i++)); do
-    out+="${i}=127.0.0.1:$((BASE_PORT + i)),"
+    out+="${i}=${ADDR}:$((BASE_PORT + i)),"
   done
   echo "${out%,}"
 }
@@ -22,8 +23,8 @@ launch() {
   local id=$1 n=$2 inner cmd
   [[ "$BATCH" =~ ^[1-9][0-9]*$ ]] || { echo "BATCH должен быть целым числом от 1, получено '$BATCH'"; exit 1; }
 
-  inner=$(printf 'echo $$ > %q; exec %q -id %d -batch %d -http 127.0.0.1:%d -peers %q' \
-    "$DATA_DIR/node$id.pid" "$BIN" "$id" "$BATCH" "$((BASE_PORT + id))" "$(peers "$n")")
+  inner=$(printf 'echo $$ > %q; exec %q -id %d -batch %d -http %q -peers %q' \
+    "$DATA_DIR/node$id.pid" "$BIN" "$id" "$BATCH" "$ADDR:$((BASE_PORT + id))" "$(peers "$n")")
   cmd=$(printf 'cd %q && sh -c %q' "$PWD" "$inner")
   cmd=${cmd//\\/\\\\}
   cmd=${cmd//\"/\\\"}
@@ -54,7 +55,7 @@ cmd_start() {
     launch "$i" "$cluster"
   done
 
-  echo "Запущено узлов: $n (id 0..$((n - 1))), кластер из $cluster, порты $BASE_PORT..$((BASE_PORT + cluster - 1)), у каждого свое окно Terminal"
+  echo "Запущено узлов: $n (id 0..$((n - 1))), кластер из $cluster, адрес $ADDR, порты $BASE_PORT..$((BASE_PORT + cluster - 1)), у каждого свое окно Terminal"
   sleep 2
   "$0" status || true
 }
@@ -73,7 +74,7 @@ cmd_status() {
   for ((i = 0; i < 64; i++)); do
     local port=$((BASE_PORT + i))
     local out
-    out=$(curl -s --max-time 0.5 "http://127.0.0.1:$port/status") || continue
+    out=$(curl -s --max-time 0.5 "http://$ADDR:$port/status") || continue
     echo "$out" | jq -r '"узел \(.id): \(.state), term=\(.term), лидер=\(.leaderId), живые пиры=\(.alivePeers)"'
   done
 }
@@ -84,7 +85,7 @@ leader_port() {
   local i t out
   for ((t = 0; t < 15; t++)); do
     for ((i = 0; i < 64; i++)); do
-      out=$(curl -s --max-time 0.5 "http://127.0.0.1:$((BASE_PORT + i))/status") || continue
+      out=$(curl -s --max-time 0.5 "http://$ADDR:$((BASE_PORT + i))/status") || continue
       [[ $(jq -r .state <<<"$out") == Leader ]] && { echo $((BASE_PORT + i)); return 0; }
     done
     sleep 0.2
@@ -96,8 +97,8 @@ cmd_put() {
   local port i
   port=$(leader_port) || { echo "лидер не выбран (нет кворума?)"; exit 1; }
   for ((i = 1; i <= ${1:-1}; i++)); do
-    curl -s --max-time 5 -w ' [%{http_code}]' -X POST "http://127.0.0.1:$port/commands" \
-      -d "{\"command\": \"команда-$i\"}" | tr -d '\n'
+    curl -s --max-time 5 -w ' [%{http_code}]' -X POST "http://$ADDR:$port/query" \
+      -d "{\"key\": \"команда-$i\", \"value\": $i}" | tr -d '\n'
     echo
   done
 }
@@ -106,8 +107,8 @@ cmd_log() {
   local i port out
   for ((i = 0; i < 64; i++)); do
     port=$((BASE_PORT + i))
-    out=$(curl -s --max-time 0.5 "http://127.0.0.1:$port/status") || continue
-    curl -s --max-time 0.5 "http://127.0.0.1:$port/log" | jq -r --argjson i "$i" --arg state "$(jq -r .state <<<"$out")" \
+    out=$(curl -s --max-time 0.5 "http://$ADDR:$port/status") || continue
+    curl -s --max-time 0.5 "http://$ADDR:$port/log" | jq -r --argjson i "$i" --arg state "$(jq -r .state <<<"$out")" \
       '"узел \($i): \($state), записей=\(.entries|length), commitIndex=\(.commitIndex), lastApplied=\(.lastApplied)\(if .nextIndex then ", nextIndex=\(.nextIndex), matchIndex=\(.matchIndex)" else "" end)"'
   done
 }

@@ -13,6 +13,8 @@ linters:
     - wsl
   exclusions:
     rules:
+      - linters: [tagliatelle]
+        text: "got 'leader_log_index'"
       - linters: [revive]
         text: "package-comments"
       - linters: [revive]

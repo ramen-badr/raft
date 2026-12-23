@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-const rpcTimeout = 500 * time.Millisecond
+const (
+	rpcTimeout = 500 * time.Millisecond
+	rpcSpeed   = 8 << 20
+)
 
 var (
 	errUnknownPeer = errors.New("неизвестный узел")
@@ -28,7 +31,7 @@ type HTTPTransport struct {
 func NewHTTPTransport(addrs map[int]string) *HTTPTransport {
 	return &HTTPTransport{
 		addrs:  addrs,
-		client: &http.Client{Timeout: rpcTimeout},
+		client: &http.Client{},
 	}
 }
 
@@ -57,9 +60,10 @@ func (t *HTTPTransport) post(peer int, path string, args, reply any) error {
 		return fmt.Errorf("кодирование запроса: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(
-		context.Background(), http.MethodPost, "http://"+addr+path, bytes.NewReader(body),
-	)
+	ctx, cancel := context.WithTimeout(context.Background(), rpcTimeout+time.Duration(len(body))*time.Second/rpcSpeed)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+addr+path, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("создание запроса: %w", err)
 	}
@@ -76,7 +80,7 @@ func (t *HTTPTransport) post(peer int, path string, args, reply any) error {
 		return fmt.Errorf("узел %d: %w %d", peer, errBadStatus, resp.StatusCode)
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(reply); err != nil {
+	if err = json.NewDecoder(resp.Body).Decode(reply); err != nil {
 		return fmt.Errorf("узел %d: декодирование ответа: %w", peer, err)
 	}
 
