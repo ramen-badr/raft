@@ -23,6 +23,7 @@ func main() {
 	id := flag.Int("id", 1, "ID этого узла")
 	httpAddr := flag.String("http", "127.0.0.1:8001", "адрес HTTP-сервера узла")
 	peersFlag := flag.String("peers", "", "все узлы кластера в формате id=host:port через запятую")
+	clientFlag := flag.String("client", "", "клиентские адреса всех узлов в том же формате; пусто — как в -peers")
 	batch := flag.Int("batch", raft.MaxBatch, "максимум записей журнала в одном AppendEntries")
 
 	flag.Parse()
@@ -32,8 +33,11 @@ func main() {
 		log.Fatal(err)
 	}
 
-	if _, ok := addrs[*id]; !ok {
-		log.Fatalf("узел %d отсутствует в -peers", *id)
+	client := addrs
+	if *clientFlag != "" {
+		if client, err = parsePeers(*clientFlag); err != nil {
+			log.Fatal(err)
+		}
 	}
 
 	if *batch < 1 {
@@ -52,7 +56,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	node.Handler(mux)
-	api.Mount(mux, node, addrs)
+	api.Mount(mux, node, client)
 
 	go node.Run()
 

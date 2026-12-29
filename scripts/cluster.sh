@@ -4,10 +4,14 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 BASE_PORT=${BASE_PORT:-8001}
-ADDR=${ADDR:-127.0.0.1}
+ADDR=${ADDR:-10.185.42.170}
 BATCH=${BATCH:-64}
 DATA_DIR=".cluster"
-BIN="bin/node"
+case "$(uname -s)" in
+MINGW* | MSYS* | CYGWIN*) EXE=.exe ;;
+*) EXE= ;;
+esac
+BIN="bin/node$EXE"
 
 mkdir -p "$DATA_DIR"
 
@@ -19,6 +23,45 @@ peers() {
   echo "${out%,}"
 }
 
+win() {
+  local title=$1 cmd=$2
+  case "$(uname -s)" in
+  Darwin)
+    cmd=${cmd//\\/\\\\}
+    cmd=${cmd//\"/\\\"}
+    osascript >/dev/null <<EOF
+tell application "Terminal"
+  set t to do script "$cmd"
+  set custom title of t to "$title"
+  activate
+end tell
+EOF
+    ;;
+  Linux)
+    if command -v gnome-terminal >/dev/null; then
+      gnome-terminal -- bash -c "$cmd; exec bash"
+    elif command -v konsole >/dev/null; then
+      konsole -e bash -c "$cmd; exec bash" &
+    elif command -v xfce4-terminal >/dev/null; then
+      xfce4-terminal --command="bash -c \"$cmd; exec bash\"" &
+    elif command -v xterm >/dev/null; then
+      xterm -e bash -c "$cmd; exec bash" &
+    else
+      echo "не найден эмулятор терминала: gnome-terminal, konsole, xfce4-terminal или xterm" >&2
+      exit 1
+    fi
+    ;;
+  MINGW* | MSYS* | CYGWIN*)
+    command -v wt >/dev/null || { echo "нужен Windows Terminal (wt)" >&2; exit 1; }
+    wt new-tab --title "$title" bash -c "$cmd; exec bash"
+    ;;
+  *)
+    echo "неизвестная ОС: $(uname -s)" >&2
+    exit 1
+    ;;
+  esac
+}
+
 launch() {
   local id=$1 n=$2 inner cmd
   [[ "$BATCH" =~ ^[1-9][0-9]*$ ]] || { echo "BATCH должен быть целым числом от 1, получено '$BATCH'"; exit 1; }
@@ -26,15 +69,7 @@ launch() {
   inner=$(printf 'echo $$ > %q; exec %q -id %d -batch %d -http %q -peers %q' \
     "$DATA_DIR/node$id.pid" "$BIN" "$id" "$BATCH" "$ADDR:$((BASE_PORT + id))" "$(peers "$n")")
   cmd=$(printf 'cd %q && sh -c %q' "$PWD" "$inner")
-  cmd=${cmd//\\/\\\\}
-  cmd=${cmd//\"/\\\"}
-  osascript >/dev/null <<EOF
-tell application "Terminal"
-  set t to do script "$cmd"
-  set custom title of t to "raft: узел $id"
-  activate
-end tell
-EOF
+  win "raft: узел $id" "$cmd"
 }
 
 stop_node() {
@@ -55,7 +90,7 @@ cmd_start() {
     launch "$i" "$cluster"
   done
 
-  echo "Запущено узлов: $n (id 0..$((n - 1))), кластер из $cluster, адрес $ADDR, порты $BASE_PORT..$((BASE_PORT + cluster - 1)), у каждого свое окно Terminal"
+  echo "Запущено узлов: $n (id 0..$((n - 1))), кластер из $cluster, адрес $ADDR, порты $BASE_PORT..$((BASE_PORT + cluster - 1)), каждый в своем окне терминала"
   sleep 2
   "$0" status || true
 }
