@@ -33,6 +33,10 @@ func main() {
 		log.Fatal(err)
 	}
 
+	if _, ok := addrs[*id]; !ok {
+		log.Fatalf("узел %d отсутствует в -peers", *id)
+	}
+
 	client := addrs
 	if *clientFlag != "" {
 		if client, err = parsePeers(*clientFlag); err != nil {
@@ -87,6 +91,10 @@ func parsePeers(s string) (map[int]string, error) {
 		id, err := strconv.Atoi(idStr)
 		if err != nil {
 			return nil, fmt.Errorf("%w: неверный id в %q", errBadPeers, item)
+		}
+
+		if _, exists := addrs[id]; id < 0 || exists {
+			return nil, fmt.Errorf("%w: неверный или повторяющийся id %d", errBadPeers, id)
 		}
 
 		addrs[id] = addr

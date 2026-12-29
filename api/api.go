@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"time"
@@ -82,7 +83,8 @@ func (a API) queryPost(w http.ResponseWriter, r *http.Request) {
 		Value json.RawMessage `json:"value"`
 	}
 
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(&req); err != nil || dec.Decode(new(json.RawMessage)) != io.EOF {
 		invalid(w, "json_invalid", "JSON decode error", "body")
 
 		return
@@ -112,6 +114,8 @@ func (a API) queryPost(w http.ResponseWriter, r *http.Request) {
 
 // queryGet читает значение: GET /query?key=...
 func (a API) queryGet(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+
 	keys, present := r.URL.Query()["key"]
 
 	switch {
@@ -168,7 +172,9 @@ func (a API) propose(w http.ResponseWriter, r *http.Request, cmd kv.Command) (in
 		case errors.Is(err, raft.ErrLeadershipLost):
 			writeError(w, http.StatusConflict, "entry_lost")
 		case errors.Is(err, raft.ErrNotLeader):
-			_ = a.toLeader(w, r)
+			if a.toLeader(w, r) {
+				writeError(w, http.StatusServiceUnavailable, "leader_unknown")
+			}
 		default:
 			writeError(w, http.StatusServiceUnavailable, "apply_timeout")
 		}

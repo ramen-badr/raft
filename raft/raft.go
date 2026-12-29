@@ -181,6 +181,10 @@ func (n *Node) Propose(ctx context.Context, command json.RawMessage) (int, any, 
 	ch := make(chan any, 1)
 	n.pending[index] = ch
 
+	if n.isMajority(1) {
+		n.advanceCommitIndex()
+	}
+
 	n.mu.Unlock()
 
 	select {
@@ -242,14 +246,26 @@ func (n *Node) AppendEntries(args AppendEntriesArgs) AppendEntriesReply {
 		return n.conflictReply(args)
 	}
 
+	cut := 0
+	for cut < len(args.Entries) && n.hasEntry(args.PrevLogIndex+cut+1, args.Entries[cut].Term) {
+		cut++
+	}
+
+	if cut < len(args.Entries) {
+		if args.PrevLogIndex+cut+1 <= n.commitIndex {
+			return n.conflictReply(args)
+		}
+
+		n.log = append(n.log[:args.PrevLogIndex+cut], args.Entries[cut:]...)
+	}
+
 	if len(args.Entries) > 0 {
-		n.log = append(n.log[:args.PrevLogIndex], args.Entries...)
 		n.logf("от узла %d: prev=%d/%d записей=%d commit=%d → принял, журнал 1..%d",
 			args.LeaderID, args.PrevLogIndex, args.PrevLogTerm, len(args.Entries), args.LeaderCommit, len(n.log))
 	}
 
-	if args.LeaderCommit > n.commitIndex {
-		n.commit(min(args.LeaderCommit, len(n.log)))
+	if next := min(args.LeaderCommit, args.PrevLogIndex+len(args.Entries)); next > n.commitIndex {
+		n.commit(next)
 	}
 
 	return AppendEntriesReply{Term: n.currentTerm, Success: true}
