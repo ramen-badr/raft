@@ -42,8 +42,8 @@ EOF
     fi
     ;;
   MINGW* | MSYS* | CYGWIN*)
-    command -v wt >/dev/null || { echo "нужен Windows Terminal (wt)" >&2; exit 1; }
-    wt new-tab --title "$title" bash -c "$cmd; exec bash"
+    command -v mintty >/dev/null || { echo "нужен mintty (Git Bash)" >&2; exit 1; }
+    mintty --title "$title" bash -c "$cmd; exec bash" &
     ;;
   *)
     echo "неизвестная ОС: $(uname -s)" >&2
