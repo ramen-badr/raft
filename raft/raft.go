@@ -463,6 +463,16 @@ func (n *Node) replicate(peer int, args AppendEntriesArgs) {
 
 	reply, err := n.tr.AppendEntries(peer, args)
 
+	if err != nil {
+		time.Sleep(rpcTimeout)
+
+		n.mu.Lock()
+		n.markPeer(peer, err)
+		n.mu.Unlock()
+
+		return
+	}
+
 	n.mu.Lock()
 	defer n.mu.Unlock()
 

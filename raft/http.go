@@ -13,7 +13,7 @@ import (
 
 const (
 	rpcTimeout = 500 * time.Millisecond
-	rpcSpeed   = 2 << 20
+	rpcSpeed   = 1 << 20
 )
 
 var (
