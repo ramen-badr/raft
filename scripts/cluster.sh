@@ -144,7 +144,9 @@ cmd_log() {
     port=$((BASE_PORT + i))
     out=$(curl -s --max-time 0.5 "http://$ADDR:$port/status") || continue
     curl -s --max-time 0.5 "http://$ADDR:$port/log" | jq -r --argjson i "$i" --arg state "$(jq -r .state <<<"$out")" \
-      '"узел \($i): \($state), записей=\(.entries|length), commitIndex=\(.commitIndex), lastApplied=\(.lastApplied)\(if .nextIndex then ", nextIndex=\(.nextIndex), matchIndex=\(.matchIndex)" else "" end)"'
+      'if type == "array"
+       then "узел \($i): \($state), записей=\(length)\(if length > 0 then ": " + (map("\(.key)=\(.value|tostring)") | join(", ")) else "" end)"
+       else "узел \($i): \($state), ошибка=\(.error // "?")" end'
   done
 }
 

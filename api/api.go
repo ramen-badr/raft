@@ -58,7 +58,7 @@ func Mount(mux *http.ServeMux, n *raft.Node, addrs map[int]string) {
 	a := API{n: n, addrs: addrs}
 
 	mux.HandleFunc("GET /status", a.status)
-	mux.HandleFunc("GET /log", func(w http.ResponseWriter, _ *http.Request) { raft.WriteJSON(w, n.Log()) })
+	mux.HandleFunc("GET /log", a.log)
 	mux.HandleFunc("POST /query", a.queryPost)
 	mux.HandleFunc("GET /query", a.queryGet)
 }
@@ -74,6 +74,24 @@ func (a API) status(w http.ResponseWriter, _ *http.Request) {
 		Peers:    rep.Peers,
 		Alive:    rep.AlivePeers,
 	})
+}
+
+// log отдает команды set из локального журнала: GET /log. Узел отвечает своим журналом без обращения к лидеру.
+func (a API) log(w http.ResponseWriter, _ *http.Request) {
+	entries := a.n.Log().Entries
+	out := make([]ReadResult, 0, len(entries))
+
+	for _, e := range entries {
+		var cmd kv.Command
+
+		if err := json.Unmarshal(e.Command, &cmd); err != nil || cmd.Op != kv.OpSet {
+			continue
+		}
+
+		out = append(out, ReadResult{Key: cmd.Key, Value: cmd.Value})
+	}
+
+	raft.WriteJSON(w, out)
 }
 
 // queryPost записывает значение: {"key": "...", "value": <любой JSON>}.
