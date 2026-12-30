@@ -424,11 +424,36 @@ func (n *Node) broadcastAppendEntries() {
 	for _, peer := range n.peers {
 		select {
 		case n.inflight[peer] <- struct{}{}:
+			go n.replicate(peer, n.appendEntriesArgs(peer))
 		default:
-			continue
+			go n.heartbeat(peer)
 		}
+	}
+}
 
-		go n.replicate(peer, n.appendEntriesArgs(peer))
+// heartbeat шлет пустой AppendEntries узлу, занятому большой пачкой, чтобы
+// сбросить его таймер выборов. nextIndex не трогает, поэтому безопасен при любом
+// порядке доставки на фоне параллельной пачки.
+func (n *Node) heartbeat(peer int) {
+	n.mu.Lock()
+	args := AppendEntriesArgs{
+		Term:         n.currentTerm,
+		LeaderID:     n.id,
+		LeaderCommit: n.commitIndex,
+	}
+	n.mu.Unlock()
+
+	reply, err := n.tr.AppendEntries(peer, args)
+
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	if !n.markPeer(peer, err) {
+		return
+	}
+
+	if reply.Term > n.currentTerm {
+		n.becomeFollower(reply.Term, -1)
 	}
 }
 
